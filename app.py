@@ -6,6 +6,8 @@ import hashlib
 from datetime import datetime
 from streamlit_geolocation import streamlit_geolocation
 
+# ---------------- PAGE SETTINGS ----------------
+
 st.set_page_config(
     page_title="Mysuru Public Bus Tracking System",
     page_icon="🚌",
@@ -35,21 +37,8 @@ CREATE TABLE IF NOT EXISTS locations(
 )
 """)
 
-# Upgrade an older locations table without deleting its records
-columns = [
-    row[1] for row in cur.execute(
-        "PRAGMA table_info(locations)"
-    ).fetchall()
-]
-
-if "driver_id" not in columns:
-    cur.execute(
-        "ALTER TABLE locations ADD COLUMN driver_id TEXT"
-    )
-
 cur.execute("""
 CREATE TABLE IF NOT EXISTS delays(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
     bus TEXT,
     reason TEXT,
     duration TEXT,
@@ -59,12 +48,10 @@ CREATE TABLE IF NOT EXISTS delays(
 
 cur.execute("""
 CREATE TABLE IF NOT EXISTS feedback(
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT,
     bus TEXT,
     rating INTEGER,
-    message TEXT,
-    date TEXT
+    message TEXT
 )
 """)
 
@@ -76,9 +63,28 @@ CREATE TABLE IF NOT EXISTS users(
 )
 """)
 
+# DATABASE MIGRATIONS
+# Add missing columns to older databases without deleting records.
+
+def add_column_if_missing(table, column, definition):
+    columns = [
+        row[1] for row in cur.execute(
+            f"PRAGMA table_info({table})"
+        ).fetchall()
+    ]
+
+    if column not in columns:
+        cur.execute(
+            f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+        )
+
+add_column_if_missing("locations", "driver_id", "TEXT")
+add_column_if_missing("delays", "date", "TEXT")
+add_column_if_missing("feedback", "date", "TEXT")
+
 conn.commit()
 
-# ---------------- SAMPLE BUS ROUTES ----------------
+# ---------------- SAMPLE BUSES ----------------
 
 sample_buses = [
     ("101", "City Bus Stand", "Vijayanagar", "On Time"),
@@ -108,24 +114,12 @@ DRIVER_TO_BUS = {
 
 landmarks = pd.DataFrame({
     "latitude": [
-        12.3052,
-        12.3055,
-        12.3176,
-        12.3253,
-        12.3014,
-        12.2723,
-        12.3165,
-        12.3390
+        12.3052, 12.3055, 12.3176, 12.3253,
+        12.3014, 12.2723, 12.3165, 12.3390
     ],
     "longitude": [
-        76.6552,
-        76.6558,
-        76.6450,
-        76.6590,
-        76.6640,
-        76.6700,
-        76.6250,
-        76.6170
+        76.6552, 76.6558, 76.6450, 76.6590,
+        76.6640, 76.6700, 76.6250, 76.6170
     ]
 })
 
@@ -163,7 +157,7 @@ st.write(
 
 st.divider()
 
-# ---------------- SIDEBAR ----------------
+# ---------------- MENU ----------------
 
 menu = st.sidebar.radio(
     "MAIN MENU",
@@ -216,10 +210,7 @@ if menu == "Home":
         conn
     )
 
-    st.dataframe(
-        buses,
-        use_container_width=True
-    )
+    st.dataframe(buses, use_container_width=True)
 
     st.subheader("Mysuru City Map")
 
@@ -267,25 +258,14 @@ elif menu == "Search Bus":
         ]
 
         if not result.empty:
-
             st.success("Matching bus details found!")
-
-            st.dataframe(
-                result,
-                use_container_width=True
-            )
-
+            st.dataframe(result, use_container_width=True)
         else:
             st.warning("No matching bus found.")
 
     else:
-
         st.subheader("All Available Buses")
-
-        st.dataframe(
-            buses,
-            use_container_width=True
-        )
+        st.dataframe(buses, use_container_width=True)
 
 # ---------------- DRIVER GPS TRACKING ----------------
 
@@ -309,13 +289,10 @@ elif menu == "Driver GPS Tracking":
 
             st.success("Driver ID verified!")
 
-            st.write(
-                "Your Assigned Bus Number:",
-                bus_number
-            )
+            st.write("Assigned Bus Number:", bus_number)
 
             st.info(
-                "Allow location permission when your browser asks."
+                "Allow location access when your browser asks."
             )
 
             location = streamlit_geolocation()
@@ -359,14 +336,12 @@ elif menu == "Driver GPS Tracking":
                     )
 
             else:
-
                 st.warning(
                     "GPS location not detected. "
-                    "Allow location access and try again."
+                    "Allow location permission and try again."
                 )
 
         else:
-
             st.error("Invalid Driver ID.")
 
     st.caption(
@@ -412,7 +387,6 @@ elif menu == "Passenger Live Tracking":
                 st.write("Bus Status:", bus_info[3])
 
             else:
-
                 st.warning("Bus number not found.")
 
             if location:
@@ -436,13 +410,11 @@ elif menu == "Passenger Live Tracking":
                 )
 
             else:
-
                 st.warning(
                     "This bus driver has not shared a GPS location yet."
                 )
 
         else:
-
             st.error("Please enter a bus number.")
 
 # ---------------- REPORT BUS DELAY ----------------
@@ -465,11 +437,8 @@ elif menu == "Report Bus Delay":
     )
 
     if reason_option == "Other":
-
         reason = st.text_input("Enter Other Reason")
-
     else:
-
         reason = reason_option
 
     duration = st.selectbox(
@@ -487,9 +456,8 @@ elif menu == "Report Bus Delay":
         if bus.strip() and reason.strip():
 
             cur.execute("""
-                INSERT INTO delays
-                (bus, reason, duration, date)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO delays(bus, reason, duration, date)
+                VALUES(?,?,?,?)
             """, (
                 bus.strip(),
                 reason,
@@ -499,12 +467,9 @@ elif menu == "Report Bus Delay":
 
             conn.commit()
 
-            st.success(
-                "Delay report submitted successfully!"
-            )
+            st.success("Delay report submitted successfully!")
 
         else:
-
             st.error("Please fill all details.")
 
 # ---------------- FEEDBACK ----------------
@@ -514,14 +479,11 @@ elif menu == "Feedback":
     st.header("⭐ Passenger Feedback")
 
     name = st.text_input("Your Name")
-
     bus = st.text_input("Bus Number")
 
     rating = st.slider(
         "Rate the Bus Service",
-        1,
-        5,
-        5
+        1, 5, 5
     )
 
     message = st.text_area("Your Feedback")
@@ -533,7 +495,7 @@ elif menu == "Feedback":
             cur.execute("""
                 INSERT INTO feedback
                 (name, bus, rating, message, date)
-                VALUES (?, ?, ?, ?, ?)
+                VALUES(?,?,?,?,?)
             """, (
                 name,
                 bus,
@@ -544,24 +506,18 @@ elif menu == "Feedback":
 
             conn.commit()
 
-            st.success(
-                "Thank you for your feedback!"
-            )
+            st.success("Thank you for your feedback!")
 
         else:
-
             st.error("Please fill in all details.")
 
-# ---------------- REGISTER AND LOGIN ----------------
+# ---------------- REGISTER / LOGIN ----------------
 
 elif menu == "Register / Login":
 
     st.header("👤 Passenger Registration and Login")
 
-    tab1, tab2 = st.tabs([
-        "Register",
-        "Login"
-    ])
+    tab1, tab2 = st.tabs(["Register", "Login"])
 
     with tab1:
 
@@ -590,7 +546,7 @@ elif menu == "Register / Login":
 
                     cur.execute("""
                         INSERT INTO users
-                        VALUES (?, ?, ?)
+                        VALUES(?,?,?)
                     """, (
                         username.strip(),
                         hashed,
@@ -599,16 +555,12 @@ elif menu == "Register / Login":
 
                     conn.commit()
 
-                    st.success(
-                        "Registration completed successfully!"
-                    )
+                    st.success("Registration completed successfully!")
 
                 except sqlite3.IntegrityError:
-
                     st.error("Username already exists.")
 
             else:
-
                 st.error("Enter username and password.")
 
     with tab2:
@@ -642,13 +594,8 @@ elif menu == "Register / Login":
             )).fetchone()
 
             if user:
-
-                st.success(
-                    "Welcome, " + user[0] + "!"
-                )
-
+                st.success("Welcome, " + user[0] + "!")
             else:
-
                 st.error("Invalid username or password.")
 
 # ---------------- ADMIN DASHBOARD ----------------
@@ -657,10 +604,7 @@ elif menu == "Admin Dashboard":
 
     st.header("⚙️ Admin Dashboard")
 
-    admin_username = st.text_input(
-        "Admin Username"
-    )
-
+    admin_username = st.text_input("Admin Username")
     admin_password = st.text_input(
         "Admin Password",
         type="password"
@@ -668,15 +612,9 @@ elif menu == "Admin Dashboard":
 
     if st.button("Admin Login"):
 
-        if (
-            admin_username == "admin"
-            and admin_password == "admin123"
-        ):
-
+        if admin_username == "admin" and admin_password == "admin123":
             st.session_state["admin_access"] = True
-
         else:
-
             st.error("Invalid admin details.")
 
     if st.session_state.get("admin_access", False):
@@ -687,31 +625,19 @@ elif menu == "Admin Dashboard":
 
         st.subheader("➕ Add New Bus")
 
-        new_number = st.text_input(
-            "New Bus Number"
-        )
-
-        new_start = st.text_input(
-            "Starting Point"
-        )
-
-        new_destination = st.text_input(
-            "Destination"
-        )
+        new_number = st.text_input("New Bus Number")
+        new_start = st.text_input("Starting Point")
+        new_destination = st.text_input("Destination")
 
         if st.button("Add Bus"):
 
-            if (
-                new_number.strip()
-                and new_start.strip()
-                and new_destination.strip()
-            ):
+            if new_number.strip() and new_start.strip() and new_destination.strip():
 
                 try:
 
                     cur.execute("""
                         INSERT INTO buses
-                        VALUES (?, ?, ?, ?)
+                        VALUES(?,?,?,?)
                     """, (
                         new_number.strip(),
                         new_start.strip(),
@@ -724,11 +650,9 @@ elif menu == "Admin Dashboard":
                     st.success("New bus added successfully!")
 
                 except sqlite3.IntegrityError:
-
                     st.error("Bus number already exists.")
 
             else:
-
                 st.error("Fill all bus details.")
 
         st.divider()
@@ -765,17 +689,12 @@ elif menu == "Admin Dashboard":
                 value=old[2]
             )
 
-            statuses = [
-                "On Time",
-                "Delayed",
-                "Not Running"
-            ]
+            statuses = ["On Time", "Delayed", "Not Running"]
 
             edit_status = st.selectbox(
                 "Edit Bus Status",
                 statuses,
-                index=statuses.index(old[3])
-                if old[3] in statuses else 0
+                index=statuses.index(old[3]) if old[3] in statuses else 0
             )
 
             if st.button("Save Bus Changes"):
@@ -827,7 +746,7 @@ elif menu == "Admin Dashboard":
 
         st.divider()
 
-        # BUS RECORDS
+        # ALL BUS RECORDS
 
         st.subheader("🚌 All Bus Records")
 
@@ -845,19 +764,20 @@ elif menu == "Admin Dashboard":
 
         st.dataframe(
             pd.read_sql_query(
-                "SELECT * FROM locations",
+                "SELECT * FROM locations ORDER BY rowid DESC",
                 conn
             ),
             use_container_width=True
         )
 
         # DELAY REPORTS
+        # Use SQLite rowid because older tables may not have an id column.
 
         st.subheader("⏰ Passenger Delay Reports")
 
         st.dataframe(
             pd.read_sql_query(
-                "SELECT * FROM delays ORDER BY id DESC",
+                "SELECT * FROM delays ORDER BY rowid DESC",
                 conn
             ),
             use_container_width=True
@@ -869,7 +789,7 @@ elif menu == "Admin Dashboard":
 
         st.dataframe(
             pd.read_sql_query(
-                "SELECT * FROM feedback ORDER BY id DESC",
+                "SELECT * FROM feedback ORDER BY rowid DESC",
                 conn
             ),
             use_container_width=True
@@ -888,7 +808,6 @@ elif menu == "Admin Dashboard":
         )
 
         if st.button("Admin Logout"):
-
             st.session_state["admin_access"] = False
             st.rerun()
 
