@@ -21,7 +21,7 @@ st.set_page_config(
 DB_NAME = "bus_tracking.db"
 
 # ==================================================
-# DATABASE
+# DATABASE SETUP
 # ==================================================
 
 def get_connection():
@@ -78,20 +78,19 @@ def setup_database():
         )
     """)
 
-    # Read existing database columns
-    def columns(table):
+    def get_columns(table):
         return [
             row[1] for row in
             cur.execute(f"PRAGMA table_info({table})").fetchall()
         ]
 
-    # Support older locations table
-    location_columns = columns("locations")
+    # Support older locations database
+    location_columns = get_columns("locations")
 
     if "bus_no" not in location_columns:
         cur.execute("ALTER TABLE locations ADD COLUMN bus_no TEXT")
 
-    location_columns = columns("locations")
+    location_columns = get_columns("locations")
 
     if "driver_id" not in location_columns:
         cur.execute("ALTER TABLE locations ADD COLUMN driver_id TEXT")
@@ -99,7 +98,6 @@ def setup_database():
     if "updated" not in location_columns:
         cur.execute("ALTER TABLE locations ADD COLUMN updated TEXT")
 
-    # Copy old bus values into bus_no
     if "bus" in location_columns:
         cur.execute("""
             UPDATE locations
@@ -107,15 +105,12 @@ def setup_database():
             WHERE bus_no IS NULL OR bus_no = ''
         """)
 
-    delay_columns = columns("delays")
-    if "date" not in delay_columns:
+    if "date" not in get_columns("delays"):
         cur.execute("ALTER TABLE delays ADD COLUMN date TEXT")
 
-    feedback_columns = columns("feedback")
-    if "date" not in feedback_columns:
+    if "date" not in get_columns("feedback"):
         cur.execute("ALTER TABLE feedback ADD COLUMN date TEXT")
 
-    # Sample bus routes
     sample_buses = [
         ("101", "City Bus Stand", "Vijayanagar", "Available"),
         ("102", "City Bus Stand", "NIE College", "Available"),
@@ -152,7 +147,7 @@ def save_location(bus_no, latitude, longitude, driver_id):
     conn = get_connection()
     cur = conn.cursor()
 
-    available_columns = [
+    columns = [
         row[1] for row in
         cur.execute("PRAGMA table_info(locations)").fetchall()
     ]
@@ -168,18 +163,18 @@ def save_location(bus_no, latitude, longitude, driver_id):
         "driver_id": driver_id
     }
 
-    insert_values = {
+    data = {
         key: value for key, value in values.items()
-        if key in available_columns
+        if key in columns
     }
 
-    names = list(insert_values.keys())
+    names = list(data.keys())
     placeholders = ", ".join(["?"] * len(names))
-    column_names = ", ".join(names)
 
     cur.execute(
-        f"INSERT INTO locations ({column_names}) VALUES ({placeholders})",
-        list(insert_values.values())
+        f"INSERT INTO locations ({', '.join(names)}) "
+        f"VALUES ({placeholders})",
+        list(data.values())
     )
 
     conn.commit()
@@ -189,36 +184,29 @@ def get_latest_location(bus_no):
     conn = get_connection()
     cur = conn.cursor()
 
-    available_columns = [
+    columns = [
         row[1] for row in
         cur.execute("PRAGMA table_info(locations)").fetchall()
     ]
 
-    if "bus_no" in available_columns and "bus" in available_columns:
+    if "bus_no" in columns and "bus" in columns:
         condition = "(bus_no = ? OR bus = ?)"
         parameters = (bus_no, bus_no)
-    elif "bus_no" in available_columns:
+    elif "bus_no" in columns:
         condition = "bus_no = ?"
         parameters = (bus_no,)
-    elif "bus" in available_columns:
+    elif "bus" in columns:
         condition = "bus = ?"
         parameters = (bus_no,)
     else:
         conn.close()
         return None
 
-    driver_expression = (
-        "driver_id" if "driver_id" in available_columns
-        else "NULL"
-    )
-    updated_expression = (
-        "updated" if "updated" in available_columns
-        else "NULL"
-    )
+    updated_column = "updated" if "updated" in columns else "NULL"
+    driver_column = "driver_id" if "driver_id" in columns else "NULL"
 
     cur.execute(f"""
-        SELECT latitude, longitude,
-               {updated_expression}, {driver_expression}
+        SELECT latitude, longitude, {updated_column}, {driver_column}
         FROM locations
         WHERE {condition}
         ORDER BY rowid DESC
@@ -269,7 +257,7 @@ def show_mysuru_map(bus_location=None, map_key="mysuru_map"):
             [lat, lon],
             popup=f"Bus {bus_no}<br>Last updated: {updated}",
             tooltip=f"Bus {bus_no} - Last known location",
-            icon=folium.Icon(color="red", icon="bus")
+            icon=folium.Icon(color="red")
         ).add_to(city_map)
 
         city_map.location = [lat, lon]
@@ -290,7 +278,7 @@ def show_mysuru_map(bus_location=None, map_key="mysuru_map"):
 st.markdown("""
 <style>
 .stApp {
-    background-color: white;
+    background-color: #ffffff;
     color: #172033;
 }
 h1, h2, h3, p, label {
@@ -341,12 +329,11 @@ page = st.sidebar.radio(
 
 if page == "Home":
     st.title("🚌 Mysuru Public Bus Tracking System")
-
     st.subheader("Track public buses in Mysuru")
 
     st.write("""
-    This website helps passengers find bus routes and view the
-    latest location shared by the bus driver.
+    This website helps passengers find bus routes and view
+    the latest location shared by the bus driver.
 
     **Main Features**
     - Search buses by bus number.
@@ -405,7 +392,7 @@ elif page == "Driver GPS Tracking":
     st.title("📍 Driver GPS Tracking")
 
     st.info(
-        "Choose Real GPS to use your actual phone location, "
+        "Choose Real GPS to get your phone's actual location, "
         "or Demo GPS to demonstrate a bus location in Mysuru."
     )
 
@@ -416,11 +403,9 @@ elif page == "Driver GPS Tracking":
         "DRV104": "104"
     }
 
-    driver_id_input = st.text_input(
+    driver_id = st.text_input(
         "Enter Driver ID (Example: DRV101)"
-    )
-
-    driver_id = driver_id_input.strip().upper()
+    ).strip().upper()
 
     if driver_id in driver_bus:
         bus_no = driver_bus[driver_id]
@@ -432,37 +417,74 @@ elif page == "Driver GPS Tracking":
             ["Real GPS", "Demo GPS (Mysuru)"]
         )
 
-        # REAL GPS
+        # ---------------- REAL GPS ----------------
+
         if mode == "Real GPS":
-            st.write("Allow location access in your browser.")
+            st.write("Allow location permission in your browser.")
+
+            st.caption(
+                "Press the GPS refresh button below if the location "
+                "is not correct. GPS accuracy depends on your phone "
+                "and browser."
+            )
 
             location = streamlit_geolocation()
 
             if location and location.get("latitude") is not None:
-                latitude = location["latitude"]
-                longitude = location["longitude"]
+                latitude = float(location["latitude"])
+                longitude = float(location["longitude"])
 
-                st.write(f"Latitude: {latitude}")
-                st.write(f"Longitude: {longitude}")
+                accuracy = location.get("accuracy")
+                gps_timestamp = location.get("timestamp")
 
-                if st.button("Save Real GPS Location"):
+                st.success("Browser GPS location received.")
+
+                col1, col2 = st.columns(2)
+                col1.metric("Latitude", f"{latitude:.6f}")
+                col2.metric("Longitude", f"{longitude:.6f}")
+
+                if accuracy is not None:
+                    st.write(f"**GPS accuracy:** Approximately {accuracy} metres")
+
+                if gps_timestamp:
+                    st.write(f"**GPS timestamp:** {gps_timestamp}")
+
+                st.write("**Location preview:**")
+                st.map(
+                    pd.DataFrame({
+                        "lat": [latitude],
+                        "lon": [longitude]
+                    }),
+                    zoom=14
+                )
+
+                if st.button("Save Current GPS Location"):
                     save_location(
                         bus_no,
                         latitude,
                         longitude,
                         driver_id
                     )
-                    st.success("Real GPS location saved successfully.")
-                    st.info(
-                        "Passengers can see this last saved location."
+
+                    st.success(
+                        f"Latest GPS location saved for Bus {bus_no}."
                     )
+
+                    st.info(
+                        "Passengers can view this last saved location."
+                    )
+
             else:
                 st.warning(
-                    "Location not received. Allow location permission "
-                    "and try again."
+                    "No GPS location received yet. Allow location "
+                    "permission in Chrome and reload this page."
                 )
 
-        # DEMO GPS
+            if st.button("Refresh GPS Location"):
+                st.rerun()
+
+        # ---------------- DEMO GPS ----------------
+
         else:
             demo_routes = {
                 "101": [
@@ -494,8 +516,6 @@ elif page == "Driver GPS Tracking":
 
             route = demo_routes[bus_no]
 
-            st.write("Move the slider to select a demo location.")
-
             position = st.slider(
                 "Move bus along the Mysuru route",
                 min_value=0,
@@ -517,19 +537,16 @@ elif page == "Driver GPS Tracking":
                     driver_id
                 )
                 st.success(
-                    f"Demo location for Bus {bus_no} saved successfully!"
-                )
-                st.info(
-                    "Open Passenger Live Tracking and enter this bus number."
+                    f"Demo location for Bus {bus_no} saved successfully."
                 )
 
             st.caption(
                 "Demo GPS uses sample Mysuru coordinates. "
-                "It is not the real location of a bus."
+                "It is not a real bus location."
             )
 
     elif driver_id:
-        st.error("Invalid Driver ID")
+        st.error("Invalid Driver ID. Example: DRV101")
 
     st.caption(
         "Sample Driver IDs: DRV101, DRV102, DRV103, DRV104"
@@ -579,16 +596,8 @@ elif page == "Passenger Live Tracking":
                 st.success("Last known GPS location found.")
 
                 col1, col2 = st.columns(2)
-
-                col1.metric(
-                    "Latitude",
-                    f"{latitude:.6f}"
-                )
-
-                col2.metric(
-                    "Longitude",
-                    f"{longitude:.6f}"
-                )
+                col1.metric("Latitude", f"{latitude:.6f}")
+                col2.metric("Longitude", f"{longitude:.6f}")
 
                 st.write(
                     f"**Last updated:** {updated or 'Time unavailable'}"
@@ -607,7 +616,6 @@ elif page == "Passenger Live Tracking":
                 st.warning(
                     "No GPS location has been shared for this bus yet."
                 )
-                st.write("Showing Mysuru map and landmarks.")
                 show_mysuru_map(map_key="passenger_empty_map")
 
             if st.button("Refresh Latest Location"):
@@ -624,10 +632,7 @@ elif page == "Report Bus Delay":
     bus_options = buses["bus_no"].tolist()
 
     with st.form("delay_form"):
-        bus_no = st.selectbox(
-            "Select Bus Number",
-            bus_options
-        )
+        bus_no = st.selectbox("Select Bus Number", bus_options)
 
         reason = st.selectbox(
             "Reason for Delay",
@@ -641,7 +646,6 @@ elif page == "Report Bus Delay":
         )
 
         description = st.text_area("Additional Details")
-
         submitted = st.form_submit_button("Submit Delay Report")
 
     if submitted:
@@ -672,7 +676,6 @@ elif page == "Passenger Feedback":
     with st.form("feedback_form"):
         username = st.text_input("Your Name")
         message = st.text_area("Enter Your Feedback")
-
         submitted = st.form_submit_button("Submit Feedback")
 
     if submitted:
@@ -709,10 +712,7 @@ elif page == "Register / Login":
     )
 
     username = st.text_input("Username")
-    password = st.text_input(
-        "Password",
-        type="password"
-    )
+    password = st.text_input("Password", type="password")
 
     if option == "Register":
         if st.button("Create Account"):
@@ -780,10 +780,7 @@ elif page == "Admin Dashboard":
         )
 
         if st.button("Admin Login"):
-            if (
-                admin_user == "admin"
-                and admin_password == "admin123"
-            ):
+            if admin_user == "admin" and admin_password == "admin123":
                 st.session_state["admin_logged_in"] = True
                 st.rerun()
             else:
@@ -809,11 +806,7 @@ elif page == "Admin Dashboard":
             add_bus = st.form_submit_button("Add Bus")
 
         if add_bus:
-            if (
-                new_bus.strip()
-                and start.strip()
-                and destination.strip()
-            ):
+            if new_bus.strip() and start.strip() and destination.strip():
                 conn = get_connection()
 
                 try:
@@ -841,7 +834,6 @@ elif page == "Admin Dashboard":
                 st.error("Fill all bus details.")
 
         st.subheader("All Buses")
-
         buses = get_buses()
 
         st.dataframe(
@@ -902,55 +894,31 @@ elif page == "Admin Dashboard":
         conn = get_connection()
 
         st.subheader("Latest GPS Records")
-
         gps_df = pd.read_sql_query(
             "SELECT * FROM locations ORDER BY rowid DESC",
             conn
         )
-
-        st.dataframe(
-            gps_df,
-            use_container_width=True,
-            hide_index=True
-        )
+        st.dataframe(gps_df, use_container_width=True)
 
         st.subheader("Bus Delay Reports")
-
         delay_df = pd.read_sql_query(
             "SELECT * FROM delays ORDER BY rowid DESC",
             conn
         )
-
-        st.dataframe(
-            delay_df,
-            use_container_width=True,
-            hide_index=True
-        )
+        st.dataframe(delay_df, use_container_width=True)
 
         st.subheader("Passenger Feedback")
-
         feedback_df = pd.read_sql_query(
             "SELECT * FROM feedback ORDER BY rowid DESC",
             conn
         )
-
-        st.dataframe(
-            feedback_df,
-            use_container_width=True,
-            hide_index=True
-        )
+        st.dataframe(feedback_df, use_container_width=True)
 
         st.subheader("Registered Users")
-
         users_df = pd.read_sql_query(
             "SELECT id, username FROM users ORDER BY id DESC",
             conn
         )
-
-        st.dataframe(
-            users_df,
-            use_container_width=True,
-            hide_index=True
-        )
+        st.dataframe(users_df, use_container_width=True)
 
         conn.close()
